@@ -6,9 +6,14 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.wifi.WifiManager;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.InputFilter;
+import android.text.InputType;
 import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.*;
 
 public class MainActivity extends Activity {
@@ -19,6 +24,8 @@ public class MainActivity extends Activity {
     static final int MUTED = Color.parseColor("#6B7280");
 
     TextView addr, accState;
+    EditText portEdit;
+    final Handler h = new Handler(Looper.getMainLooper());
     View accDot;
 
     int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density + 0.5f); }
@@ -115,6 +122,54 @@ public class MainActivity extends Activity {
         row.addView(accState);
         card.addView(row);
 
+        // ---- ตั้งพอร์ต ----
+        View div = new View(this);
+        div.setBackgroundColor(Color.parseColor("#E1E4EA"));
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(-1, dp(1));
+        dlp.topMargin = dp(16); dlp.bottomMargin = dp(14);
+        card.addView(div, dlp);
+
+        TextView pl = new TextView(this);
+        pl.setText("พอร์ต (ปกติใช้ 9999)");
+        pl.setTextSize(14);
+        pl.setTextColor(MUTED);
+        card.addView(pl);
+
+        LinearLayout prow = new LinearLayout(this);
+        prow.setOrientation(LinearLayout.HORIZONTAL);
+        prow.setGravity(Gravity.CENTER_VERTICAL);
+        prow.setPadding(0, dp(8), 0, 0);
+        portEdit = new EditText(this);
+        portEdit.setInputType(InputType.TYPE_CLASS_NUMBER);
+        portEdit.setSingleLine(true);
+        portEdit.setTextSize(20);
+        portEdit.setTypeface(Typeface.DEFAULT_BOLD);
+        portEdit.setTextColor(INK);
+        portEdit.setGravity(Gravity.CENTER);
+        portEdit.setFilters(new InputFilter[] { new InputFilter.LengthFilter(5) });
+        portEdit.setBackground(box(PAPER, 12, Color.parseColor("#D5D9E0")));
+        portEdit.setPadding(dp(12), 0, dp(12), 0);
+        prow.addView(portEdit, new LinearLayout.LayoutParams(dp(120), dp(52)));
+        Button save = new Button(this);
+        save.setText("บันทึก");
+        save.setAllCaps(false);
+        save.setTextSize(16);
+        save.setTypeface(Typeface.DEFAULT_BOLD);
+        save.setTextColor(Color.WHITE);
+        save.setBackground(box(INK, 12, 0));
+        save.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { savePort(); }});
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(dp(120), dp(52));
+        slp.leftMargin = dp(12);
+        prow.addView(save, slp);
+        card.addView(prow);
+
+        TextView ph = new TextView(this);
+        ph.setText("ใช้ได้ 1024-65535 · เปลี่ยนแล้วให้เปิดเว็บด้วยเลขพอร์ตใหม่");
+        ph.setTextSize(13);
+        ph.setTextColor(MUTED);
+        ph.setPadding(0, dp(8), 0, 0);
+        card.addView(ph);
+
         // ปุ่ม
         Button acc = bigButton("1  เปิดสิทธิ์ Accessibility", true);
         acc.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
@@ -140,12 +195,58 @@ public class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        refresh();
+    }
+
+    void refresh() {
         int ip = ((WifiManager) getSystemService(WIFI_SERVICE)).getConnectionInfo().getIpAddress();
         String s = (ip & 255) + "." + ((ip >> 8) & 255) + "." + ((ip >> 16) & 255) + "." + ((ip >> 24) & 255);
-        addr.setText("http://" + s + ":" + RobotService.PORT);
+        int port = RobotService.port(this);
+        addr.setText("http://" + s + ":" + port);
+        if (!portEdit.hasFocus()) portEdit.setText(String.valueOf(port));
         boolean on = RobotAccessibilityService.instance != null;
         accState.setText(on ? "Accessibility เปิดแล้ว พร้อมใช้งาน" : "Accessibility ยังไม่เปิด (กดปุ่ม 1)");
         accState.setTextColor(on ? GREEN : RED);
         accDot.setBackground(box(on ? GREEN : RED, 6, 0));
+    }
+
+    /** ปิดเซิร์ฟเวอร์เดิมแล้วเปิดใหม่ด้วยพอร์ตที่บันทึกไว้ */
+    void restartServer() {
+        stopService(new Intent(this, RobotService.class));
+        h.postDelayed(new Runnable() { public void run() {
+            startService(new Intent(MainActivity.this, RobotService.class));
+        }}, 500);
+    }
+
+    void savePort() {
+        int p = 0;
+        try { p = Integer.parseInt(portEdit.getText().toString().trim()); } catch (Exception ignored) { }
+        if (p < 1024 || p > 65535) {
+            Toast.makeText(this, "ใส่เลขพอร์ตระหว่าง 1024 ถึง 65535", Toast.LENGTH_LONG).show();
+            return;
+        }
+        final int old = RobotService.port(this);
+        final int np = p;
+        InputMethodManager im = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (im != null) im.hideSoftInputFromWindow(portEdit.getWindowToken(), 0);
+        portEdit.clearFocus();
+        if (np == old) {
+            Toast.makeText(this, "ใช้พอร์ต " + np + " อยู่แล้ว", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        getSharedPreferences("cfg", MODE_PRIVATE).edit().putInt("port", np).commit();
+        restartServer();
+        refresh();
+        h.postDelayed(new Runnable() { public void run() {
+            if (RobotService.listening) {
+                Toast.makeText(MainActivity.this, "เปลี่ยนเป็นพอร์ต " + np + " แล้ว เปิดเว็บที่เลขพอร์ตใหม่ได้เลย", Toast.LENGTH_LONG).show();
+            } else {   // เปิดพอร์ตใหม่ไม่ได้ -> กลับไปใช้พอร์ตเดิม
+                getSharedPreferences("cfg", MODE_PRIVATE).edit().putInt("port", old).commit();
+                restartServer();
+                Toast.makeText(MainActivity.this, "พอร์ต " + np + " ใช้ไม่ได้ (อาจมีโปรแกรมอื่นใช้อยู่) กลับไปใช้พอร์ต " + old, Toast.LENGTH_LONG).show();
+            }
+            portEdit.setText(String.valueOf(RobotService.port(MainActivity.this)));
+            refresh();
+        }}, 1800);
     }
 }
