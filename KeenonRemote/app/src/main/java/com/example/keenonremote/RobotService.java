@@ -1,5 +1,6 @@
 package com.example.keenonremote;
 import android.app.Service;
+import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.IBinder;
@@ -7,26 +8,52 @@ import java.io.*;
 import java.net.*;
 
 public class RobotService extends Service {
-    static final int PORT = 9999;   // ถ้าเคยเปลี่ยนพอร์ต ให้แก้เลขตรงนี้ให้เหมือนเดิม
+    static final int DEFAULT_PORT = 9999;
+    static volatile boolean listening = false;   // true เมื่อเปิดพอร์ตรอรับคำสั่งได้แล้ว
+    static volatile RobotService owner;
     volatile boolean running = false;
-    ServerSocket ss;
+    volatile ServerSocket ss;
+
+    /** พอร์ตที่ตั้งไว้ (เปลี่ยนได้ที่หน้าแรกของแอพ) ค่าเริ่มต้น 9999 */
+    static int port(Context c) {
+        int p = c.getSharedPreferences("cfg", MODE_PRIVATE).getInt("port", DEFAULT_PORT);
+        return (p >= 1024 && p <= 65535) ? p : DEFAULT_PORT;
+    }
 
     @Override public IBinder onBind(Intent i) { return null; }
     @Override public int onStartCommand(Intent i, int f, int id) {
+        owner = this;
         if (!running) {
             running = true;
-            new Thread(new Runnable() { public void run() { loop(); }}).start();
+            final int port = port(this);
+            new Thread(new Runnable() { public void run() { loop(port); }}).start();
         }
         return START_STICKY;
     }
-    void loop() {
+    @Override public void onDestroy() {
+        running = false;
+        try { if (ss != null) ss.close(); } catch (Exception ignored) { }
+        super.onDestroy();
+    }
+    void loop(int port) {
+        ServerSocket local = null;
         try {
-            ss = new ServerSocket(PORT);
+            local = new ServerSocket();
+            local.setReuseAddress(true);
+            local.bind(new InetSocketAddress(port));
+            ss = local;
+            if (owner == this) listening = true;
             while (running) {
-                final Socket s = ss.accept();
+                final Socket s = local.accept();
                 new Thread(new Runnable() { public void run() { handle(s); }}).start();
             }
-        } catch (Exception e) { running = false; }
+        } catch (Exception e) {
+            // เปิดพอร์ตไม่ได้ (เช่นมีโปรแกรมอื่นใช้อยู่) หรือถูกสั่งปิด
+        } finally {
+            running = false;
+            if (owner == this) listening = false;
+            try { if (local != null) local.close(); } catch (Exception ignored) { }
+        }
     }
     static String esc(String s) { return s == null ? "" : s.replace("\\", "\\\\").replace("\"", "\\\""); }
 
