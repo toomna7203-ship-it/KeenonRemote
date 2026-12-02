@@ -78,7 +78,7 @@ public class RobotAccessibilityService extends AccessibilityService {
         try {
             if (appPkg == null && launchIntent(this) == null) return "robot app not found";
             String sp = specialState(allTexts());
-            if (sp.length() > 0) return "busy: " + sp;
+            if (sp.length() > 0) return "busy: " + sp + " | " + screenSummary();
             return runOnce(pointsCsv, floor, 40000);
         } finally { LOCK.unlock(); }
     }
@@ -227,7 +227,18 @@ public class RobotAccessibilityService extends AccessibilityService {
 
     /** หน้าต่างที่กำลังใช้งานอยู่ (เหมือนเวอร์ชันแรกที่ใช้งานได้) ถ้าไม่ใช่แอพหุ่น แอพจะเปิดแอพหุ่นขึ้นมาเอง */
     AccessibilityNodeInfo appRoot() {
-        return getRootInActiveWindow();
+        AccessibilityNodeInfo act = getRootInActiveWindow();
+        if (act != null && appPkg != null && appPkg.contentEquals(act.getPackageName())) return act;
+        // หน้าต่างที่โฟกัสอยู่ไม่ใช่แอพหุ่น (เช่น แถบเตือน/กล่องของแอพอื่นทับอยู่) -> หาหน้าต่างของแอพหุ่นเอง
+        // ไม่งั้นแอพจะวนเปิดแอพหุ่นซ้ำจนค้างล็อก และเว็บขึ้น busy
+        try {
+            List<AccessibilityWindowInfo> ws = getWindows();
+            if (ws != null && appPkg != null) for (AccessibilityWindowInfo w : ws) {
+                AccessibilityNodeInfo r = w.getRoot();
+                if (r != null && appPkg.contentEquals(r.getPackageName())) return r;
+            }
+        } catch (Exception ignored) { }
+        return act;
     }
 
     // ---------------------------------------------------------------- T9: เคลียร์หน้าจอที่ค้างจากงานที่ยกเลิก
@@ -768,6 +779,7 @@ public class RobotAccessibilityService extends AccessibilityService {
         boolean estop = false, dock = false, chg = false;
         for (String x : all) {
             String n = norm(x);
+            if (n.contains("failure") || n.contains("failed") || n.contains("ล้มเหลว")) continue;   // แถบเตือนค้างจากงานที่ยกเลิก (เช่น Failure to pick...) ไม่ใช่สถานะชาร์จ/ฉุกเฉิน
             if (n.contains("emergency") || n.contains("ฉุกเฉิน") || n.contains("ถูกถ่ายภาพ") || n.contains("e-stop") || n.contains("motor unlocking")) estop = true;
             if (n.contains("กำลังจับคู่") || n.contains("มาถึงเสาชาร์จ") || n.contains("pairing")) dock = true;
             if (n.contains("charging") || n.contains("กำลังชาร์จ") || n.contains("หยุดชาร์จ")) chg = true;
