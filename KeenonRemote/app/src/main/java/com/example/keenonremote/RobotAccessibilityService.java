@@ -332,7 +332,7 @@ public class RobotAccessibilityService extends AccessibilityService {
                     if (now - missSince > 1800 && now - lastTab > 1200) {   // ไม่เจอจุดในแท็บนี้ -> สลับไปแท็บกลุ่มจุดอื่น (เช่น Grinding / default)
                         ArrayList<String> tabs = tabNames(root);
                         if (!tabs.isEmpty()) {
-                            AccessibilityNodeInfo tb = find(root, tabs.get(tabIdx % tabs.size()));
+                            AccessibilityNodeInfo tb = tabNode(root, tabs.get(tabIdx % tabs.size()));
                             tabIdx++;
                             lastTab = now;
                             if (tb != null) { click(tb); sleep(800); continue; }
@@ -653,7 +653,7 @@ public class RobotAccessibilityService extends AccessibilityService {
         if (tabs.isEmpty()) { collect(root, out); return tabs; }
         for (int i = 0; i < tabs.size(); i++) {
             AccessibilityNodeInfo r = appRoot();
-            AccessibilityNodeInfo t = r == null ? null : find(r, tabs.get(i));
+            AccessibilityNodeInfo t = r == null ? null : tabNode(r, tabs.get(i));
             if (t != null) { click(t); sleep(900); }
             r = appRoot();
             if (r != null) collectGrid(r, tabs, out);
@@ -661,25 +661,44 @@ public class RobotAccessibilityService extends AccessibilityService {
         return tabs;
     }
 
-    /** แท็บกลุ่มจุดด้านบนหน้าเลือกจุดของ T9 เรียงซ้ายไปขวา (ใช้แท็บ "default" เป็นตัวยึดแถว) ไม่มีแท็บ = รายการว่าง */
+    /**
+     * แท็บกลุ่มจุดด้านบนหน้าเลือกจุดของ T9 เรียงซ้ายไปขวา (ชื่ออะไรก็ได้ เช่น default / Grinding / A / B)
+     * หาแถวแท็บจากปุ่ม "กลับ" มุมขวาบนที่อยู่แถวเดียวกัน ถ้าไม่เจอปุ่มนั้นค่อยลองใช้แท็บชื่อ default
+     * ไม่มีแท็บ = รายการว่าง
+     */
     ArrayList<String> tabNames(AccessibilityNodeInfo root) {
         ArrayList<String> out = new ArrayList<String>();
         if (root == null || !"diner".equals(mode)) return out;
-        AccessibilityNodeInfo d = find(root, "default");
-        if (d == null) d = find(root, "ค่าเริ่มต้น");
-        if (d == null) return out;
-        Rect dr = bounds(d);
-        int tol = Math.max(dr.height(), 30);
-        ArrayList<AccessibilityNodeInfo> c = new ArrayList<AccessibilityNodeInfo>();
-        tabWalk(root, dr.centerY(), tol, c);
-        java.util.Collections.sort(c, new java.util.Comparator<AccessibilityNodeInfo>() {
-            public int compare(AccessibilityNodeInfo a, AccessibilityNodeInfo b) { return bounds(a).left - bounds(b).left; }
-        });
-        for (AccessibilityNodeInfo x : c) {
-            String t = x.getText().toString().replace('\u00a0', ' ').trim().replaceAll("\\s+", " ");
-            if (!out.contains(t)) out.add(t);
+        AccessibilityNodeInfo[] anchors = { findAny(root, RETURN_KEYS), find(root, "default"), find(root, "ค่าเริ่มต้น") };
+        for (AccessibilityNodeInfo a : anchors) {
+            if (a == null) continue;
+            Rect ar = bounds(a);
+            int tol = Math.max((int) (ar.height() * 0.9), 25);
+            ArrayList<AccessibilityNodeInfo> c = new ArrayList<AccessibilityNodeInfo>();
+            tabWalk(root, ar.centerY(), tol, c);
+            if (c.isEmpty()) continue;
+            java.util.Collections.sort(c, new java.util.Comparator<AccessibilityNodeInfo>() {
+                public int compare(AccessibilityNodeInfo x, AccessibilityNodeInfo y) { return bounds(x).left - bounds(y).left; }
+            });
+            for (AccessibilityNodeInfo x : c) {
+                String t = x.getText().toString().replace('\u00a0', ' ').trim().replaceAll("\\s+", " ");
+                if (!out.contains(t)) out.add(t);
+            }
+            return out;
         }
         return out;
+    }
+    /** โหนดแท็บชื่อนี้ (ถ้ามีจุดชื่อซ้ำกับแท็บ เลือกอันที่อยู่บนสุดของจอ = แท็บ) */
+    AccessibilityNodeInfo tabNode(AccessibilityNodeInfo root, String name) {
+        ArrayList<AccessibilityNodeInfo> l = new ArrayList<AccessibilityNodeInfo>();
+        findAll(root, nk(name), l);
+        AccessibilityNodeInfo best = null;
+        int by = Integer.MAX_VALUE;
+        for (AccessibilityNodeInfo x : l) {
+            int t = bounds(x).top;
+            if (t < by) { by = t; best = x; }
+        }
+        return best;
     }
     void tabWalk(AccessibilityNodeInfo n, int cy, int tol, ArrayList<AccessibilityNodeInfo> out) {
         if (n == null) return;
@@ -697,7 +716,7 @@ public class RobotAccessibilityService extends AccessibilityService {
     void collectGrid(AccessibilityNodeInfo root, ArrayList<String> tabs, ArrayList<String> out) {
         int bottom = Integer.MIN_VALUE, minX = Integer.MAX_VALUE;
         for (String tn : tabs) {
-            AccessibilityNodeInfo t = find(root, tn);
+            AccessibilityNodeInfo t = tabNode(root, tn);
             if (t == null) continue;
             Rect r = bounds(t);
             bottom = Math.max(bottom, r.bottom);
