@@ -231,7 +231,8 @@ public class RobotAccessibilityService extends AccessibilityService {
             if (s.length() > 0 && pts.size() < 4 && !pts.contains(s)) pts.add(s);
         }
         long end = System.currentTimeMillis() + ms, lastLaunch = 0, lastWake = 0;
-        int next = 0, wakes = 0;
+        int next = 0, wakes = 0, tabIdx = 0;
+        long missSince = 0, lastTab = 0;
         while (System.currentTimeMillis() < end) {
             AccessibilityNodeInfo root = appRoot();
             if (!inApp(root)) {
@@ -244,7 +245,20 @@ public class RobotAccessibilityService extends AccessibilityService {
             }
             if (next < pts.size()) {
                 AccessibilityNodeInfo n = find(root, pts.get(next));
-                if (n != null && click(n)) { next++; sleep(600); continue; }
+                if (n != null && click(n)) { next++; missSince = 0; sleep(600); continue; }
+                if (n == null) {
+                    long now = System.currentTimeMillis();
+                    if (missSince == 0) missSince = now;
+                    if (now - missSince > 1800 && now - lastTab > 1200) {   // ไม่เจอจุดในแท็บนี้ -> สลับไปแท็บกลุ่มจุดอื่น (เช่น Grinding / default)
+                        ArrayList<String> tabs = tabNames(root);
+                        if (!tabs.isEmpty()) {
+                            AccessibilityNodeInfo tb = find(root, tabs.get(tabIdx % tabs.size()));
+                            tabIdx++;
+                            lastTab = now;
+                            if (tb != null) { click(tb); sleep(800); continue; }
+                        }
+                    }
+                }
             } else {
                 AccessibilityNodeInfo b = findAny(root, startKeys());
                 if (b != null && b.isEnabled()) { click(b); return "sent to " + csv; }
@@ -516,11 +530,16 @@ public class RobotAccessibilityService extends AccessibilityService {
                 if (!"diner".equals(mode) && find(root, ADD_BOX) != null) { performGlobalAction(GLOBAL_ACTION_BACK); sleep(900); continue; }   // ค้างหน้าสั่งหลายจุด
                 if (findAny(root, startKeys()) != null) {          // อยู่หน้าเลือกจุดแล้ว
                     ArrayList<String> out = new ArrayList<String>();
-                    collect(root, out);
+                    ArrayList<String> tabs = scanPoints(root, out);
                     StringBuilder sb = new StringBuilder("{\"ok\":true,\"points\":[");
                     for (int k = 0; k < out.size(); k++) {
                         if (k > 0) sb.append(",");
                         sb.append("\"").append(out.get(k).replace("\\", "\\\\").replace("\"", "\\\"")).append("\"");
+                    }
+                    sb.append("],\"tabs\":[");
+                    for (int k = 0; k < tabs.size(); k++) {
+                        if (k > 0) sb.append(",");
+                        sb.append("\"").append(tabs.get(k).replace("\\", "\\\\").replace("\"", "\\\"")).append("\"");
                     }
                     return sb.append("]}").toString();
                 }
@@ -545,9 +564,91 @@ public class RobotAccessibilityService extends AccessibilityService {
         }
         for (int i = 0; i < n.getChildCount(); i++) collect(n.getChild(i), out);
     }
-    boolean skip(String t) {
+    // ---------------------------------------------------------------- T9: แท็บกลุ่มจุด (Grinding / default ...)
+    static final int MAXTAB_LEN = 20;
+
+    /** อ่านรายชื่อจุด: ถ้ามีแท็บกลุ่มจุด จะกดไล่ทีละแท็บแล้วเก็บจุดของทุกแท็บ (ไม่เก็บชื่อแท็บเป็นจุด) ถ้าไม่มีแท็บใช้วิธีเดิม */
+    ArrayList<String> scanPoints(AccessibilityNodeInfo root, ArrayList<String> out) {
+        ArrayList<String> tabs = tabNames(root);
+        if (tabs.isEmpty()) { collect(root, out); return tabs; }
+        for (int i = 0; i < tabs.size(); i++) {
+            AccessibilityNodeInfo r = appRoot();
+            AccessibilityNodeInfo t = r == null ? null : find(r, tabs.get(i));
+            if (t != null) { click(t); sleep(900); }
+            r = appRoot();
+            if (r != null) collectGrid(r, tabs, out);
+        }
+        return tabs;
+    }
+
+    /** แท็บกลุ่มจุดด้านบนหน้าเลือกจุดของ T9 เรียงซ้ายไปขวา (ใช้แท็บ "default" เป็นตัวยึดแถว) ไม่มีแท็บ = รายการว่าง */
+    ArrayList<String> tabNames(AccessibilityNodeInfo root) {
+        ArrayList<String> out = new ArrayList<String>();
+        if (root == null || !"diner".equals(mode)) return out;
+        AccessibilityNodeInfo d = find(root, "default");
+        if (d == null) d = find(root, "ค่าเริ่มต้น");
+        if (d == null) return out;
+        Rect dr = bounds(d);
+        int tol = Math.max(dr.height(), 30);
+        ArrayList<AccessibilityNodeInfo> c = new ArrayList<AccessibilityNodeInfo>();
+        tabWalk(root, dr.centerY(), tol, c);
+        java.util.Collections.sort(c, new java.util.Comparator<AccessibilityNodeInfo>() {
+            public int compare(AccessibilityNodeInfo a, AccessibilityNodeInfo b) { return bounds(a).left - bounds(b).left; }
+        });
+        for (AccessibilityNodeInfo x : c) {
+            String t = x.getText().toString().replace('\u00a0', ' ').trim().replaceAll("\\s+", " ");
+            if (!out.contains(t)) out.add(t);
+        }
+        return out;
+    }
+    void tabWalk(AccessibilityNodeInfo n, int cy, int tol, ArrayList<AccessibilityNodeInfo> out) {
+        if (n == null) return;
+        CharSequence cs = n.getText();
+        if (cs != null) {
+            AccessibilityNodeInfo par = n.getParent();
+            boolean btn = n.isClickable() || (par != null && par.isClickable());
+            String t = cs.toString().replace('\u00a0', ' ').trim().replaceAll("\\s+", " ");
+            if (btn && t.length() > 0 && t.length() <= MAXTAB_LEN && !skip(t, true) && Math.abs(bounds(n).centerY() - cy) <= tol) out.add(n);
+        }
+        for (int i = 0; i < n.getChildCount(); i++) tabWalk(n.getChild(i), cy, tol, out);
+    }
+
+    /** เก็บจุดในตารางที่อยู่ใต้แถวแท็บ (ไม่เอาแท็บ ปุ่มด้านล่าง และแผงชั้นถาดด้านซ้าย) */
+    void collectGrid(AccessibilityNodeInfo root, ArrayList<String> tabs, ArrayList<String> out) {
+        int bottom = Integer.MIN_VALUE, minX = Integer.MAX_VALUE;
+        for (String tn : tabs) {
+            AccessibilityNodeInfo t = find(root, tn);
+            if (t == null) continue;
+            Rect r = bounds(t);
+            bottom = Math.max(bottom, r.bottom);
+            minX = Math.min(minX, r.left);
+        }
+        if (bottom == Integer.MIN_VALUE) return;
+        gridWalk(root, bottom, minX - 30, out);
+    }
+    void gridWalk(AccessibilityNodeInfo n, int minY, int minX, ArrayList<String> out) {
+        if (n == null) return;
+        CharSequence cs = n.getText();
+        if (cs != null) {
+            AccessibilityNodeInfo par = n.getParent();
+            boolean btn = n.isClickable() || (par != null && par.isClickable());
+            String t = cs.toString().replace('\u00a0', ' ').trim().replaceAll("\\s+", " ");
+            if (btn && t.length() > 0 && t.length() <= 20 && !skip(t, true) && !out.contains(t)) {
+                Rect r = bounds(n);
+                if (r.centerY() > minY && r.centerX() >= minX) out.add(t);
+            }
+        }
+        for (int i = 0; i < n.getChildCount(); i++) gridWalk(n.getChild(i), minY, minX, out);
+    }
+
+    boolean skip(String t) { return skip(t, false); }
+    /** allowNum = true: ชื่อจุดที่เป็นตัวเลขล้วน (เช่น 5205) ถือเป็นจุดได้ ใช้เมื่อเก็บจากตารางจุดโดยเฉพาะ */
+    boolean skip(String t, boolean allowNum) {
         String n = norm(t);
-        for (String k : startKeys()) if (norm(k).equals(n)) return true;
+        for (String k : startKeys()) {
+            if (k.startsWith("~")) { if (n.contains(norm(k.substring(1)))) return true; }   // เช่น การออกตัวแบบนุ่มนวล / แบบด่วน
+            else if (norm(k).equals(n)) return true;
+        }
         for (String k : OK_KEYS) if (norm(k).equals(n)) return true;
         return n.equals("ตรงไป") || n.equals("หลายจุด") || n.equals("วงจร")
             || n.equals("direct") || n.equals("multipoint") || n.equals("cycle")
@@ -555,7 +656,7 @@ public class RobotAccessibilityService extends AccessibilityService {
             || n.equals("beverage") || n.equals("return") || n.equals("กลับ")
             || n.equals("idle") || n.equals("operating") || n.equals("ว่าง")
             || n.equals("การใช้งานล่าสุด") || n.equals("ตำแหน่งทุกจุด")
-            || n.matches("l\\d+|\\d+l") || ("diner".equals(mode) && n.matches("\\d+"))
+            || n.matches("l\\d+|\\d+l") || (!allowNum && "diner".equals(mode) && n.matches("\\d+"))
             || n.startsWith("ชั้น") || n.startsWith("floor") || n.contains("%") || n.matches("\\d+\\s*s") || n.matches(".*\\d{1,2}:\\d{2}.*");
     }
 
