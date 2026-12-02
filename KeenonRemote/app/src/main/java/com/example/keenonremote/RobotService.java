@@ -97,6 +97,9 @@ public class RobotService extends Service {
             } else if (p.equals("/restart")) {
                 body = acc == null ? "{\"ok\":false,\"msg\":\"Accessibility not enabled\"}"
                     : "{\"ok\":true,\"msg\":\"" + esc(acc.restart()) + "\"}";
+            } else if (p.equals("/log")) {
+                type = "text/plain";
+                body = acc == null ? "Accessibility not enabled" : acc.logText();
             } else if (p.equals("/dump")) {
                 type = "text/plain";
                 body = acc == null ? "Accessibility not enabled" : acc.dump();
@@ -122,5 +125,5 @@ public class RobotService extends Service {
     static final String PAGE = "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>"
         + "<title>Keenon Remote</title><body style='font-family:sans-serif;margin:30px'>"
         + "<h2>Keenon Remote พร้อมใช้งาน</h2>ใช้หน้า hub.html ในคอมเพื่อสั่งงาน"
-        + "<p><a href=/dump>dump หน้าจอ</a> | <a href=/points>อ่านรายชื่อจุด</a></p>";
+        + "<p><a href=/dump>dump หน้าจอ</a> | <a href=/log>บันทึกหน้าจอ</a> | <a href=/points>อ่านรายชื่อจุด</a></p>";
 }
