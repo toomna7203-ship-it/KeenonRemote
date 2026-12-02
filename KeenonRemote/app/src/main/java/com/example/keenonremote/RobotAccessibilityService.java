@@ -21,7 +21,7 @@ public class RobotAccessibilityService extends AccessibilityService {
 
     @Override protected void onServiceConnected() { instance = this; launchIntent(this); }
     @Override public boolean onUnbind(Intent i) { instance = null; return super.onUnbind(i); }
-    @Override public void onAccessibilityEvent(AccessibilityEvent e) { }
+    @Override public void onAccessibilityEvent(AccessibilityEvent e) { trackScreen(); }
     @Override public void onInterrupt() { }
 
     static final int MAX_MULTI_INDUSTRY = 10;   // S100: จำนวนจุดสูงสุดต่อกล่อง (ปรับได้)
@@ -79,7 +79,9 @@ public class RobotAccessibilityService extends AccessibilityService {
             if (appPkg == null && launchIntent(this) == null) return "robot app not found";
             String sp = specialState(allTexts());
             if (sp.length() > 0) return "busy: " + sp;
-            return runOnce(pointsCsv, floor, 40000);
+            String r = runOnce(pointsCsv, floor, 40000);
+            logLine("สั่ง " + pointsCsv + " -> " + r);
+            return r;
         } finally { LOCK.unlock(); }
     }
 
@@ -115,7 +117,7 @@ public class RobotAccessibilityService extends AccessibilityService {
                         while (System.currentTimeMillis() < end2) {
                             sleep(400);
                             AccessibilityNodeInfo c = findAny(appRoot(), CONFIRM_KEYS);
-                            if (c != null && click(c)) return "sent return (confirmed)";
+                            if (c != null && click(c)) { setKind("returning"); return "sent return (confirmed)"; }
                         }
                         return "sent return (ไม่พบหน้าต่างยืนยัน)";
                     }
@@ -230,6 +232,71 @@ public class RobotAccessibilityService extends AccessibilityService {
         return getRootInActiveWindow();
     }
 
+    // ---------------------------------------------------------------- จำหน้าจอล่าสุดของหุ่น T9 + บันทึกย้อนหลัง (ดูที่ /log)
+    static volatile String lastKind = "";   // ready / delivering / returning / arrived (หน้าสุดท้ายที่เห็นข้อความ)
+    static volatile long lastKindAt = 0;
+    long lastTrack = 0;
+    String lastLogSig = "";
+    final ArrayList<String> logBuf = new ArrayList<String>();
+
+    void logLine(String s) {
+        synchronized (logBuf) {
+            logBuf.add(new java.text.SimpleDateFormat("HH:mm:ss").format(new java.util.Date()) + "  " + s);
+            while (logBuf.size() > 150) logBuf.remove(0);
+        }
+    }
+    String logText() {
+        StringBuilder sb = new StringBuilder("บันทึกหน้าจอหุ่น (ใหม่สุดอยู่ล่างสุด) ก็อปข้อความทั้งหมดนี้ส่งให้ผู้พัฒนาได้\n\n");
+        synchronized (logBuf) { for (String x : logBuf) sb.append(x).append('\n'); }
+        return sb.toString();
+    }
+    void setKind(String k) { lastKind = k; lastKindAt = System.currentTimeMillis(); }
+
+    /** หน้าจอรูปหน้าการ์ตูนไม่มีข้อความให้อ่าน: ใช้หน้าล่าสุดที่เคยเห็นเดาว่าหุ่นกำลังวิ่งอยู่หรือไม่ */
+    boolean movingMemory() {
+        long age = System.currentTimeMillis() - lastKindAt;
+        if ("delivering".equals(lastKind)) return age < 30 * 60000L;
+        if ("returning".equals(lastKind) || "arrived".equals(lastKind)) return age < 4 * 60000L;
+        return false;
+    }
+
+    String classify(AccessibilityNodeInfo root, ArrayList<String> all) {
+        if (all.isEmpty()) return "face";
+        if (!"diner".equals(mode)) return "other";
+        if (findAny(root, startKeys()) != null) return "ready";
+        if (findAny(root, OK_KEYS) != null && find(root, "ยกเลิก") == null) return "arrived";
+        if (find(root, "สิ้นสุด") != null && find(root, "ดำเนินการต่อ") != null) return isDelivering(root) ? "delivering" : "returning";
+        return "other";
+    }
+
+    /** ข้อความที่ไม่นับเวลาเทียบหน้าเดิม (นับถอยหลัง / เวลา / แบต / ระยะทาง เปลี่ยนตลอด) */
+    String sig(ArrayList<String> all) {
+        StringBuilder sb = new StringBuilder();
+        for (String x : all) {
+            String n = norm(x).replace(" ", "");
+            if (n.matches("\\d+s|\\d{1,2}:\\d{2}|\\d{1,3}%|\\d+\\.\\d+m?|\\d+m")) continue;
+            if (sb.length() > 0) sb.append(" | ");
+            sb.append(x);
+            if (sb.length() > 220) break;
+        }
+        return sb.toString();
+    }
+
+    void trackScreen() {
+        long now = System.currentTimeMillis();
+        if (now - lastTrack < 1200) return;
+        lastTrack = now;
+        try {
+            AccessibilityNodeInfo root = appRoot();
+            if (root == null || !inApp(root)) return;
+            ArrayList<String> all = allTexts();
+            String kind = classify(root, all);
+            if ("ready".equals(kind) || "delivering".equals(kind) || "returning".equals(kind) || "arrived".equals(kind)) setKind(kind);
+            String sg = kind + ": " + (all.isEmpty() ? "(ไม่มีข้อความ)" : sig(all));
+            if (!sg.equals(lastLogSig)) { lastLogSig = sg; logLine(sg); }
+        } catch (Exception ignored) { }
+    }
+
     // ---------------------------------------------------------------- T9: เคลียร์หน้าจอที่ค้างจากงานที่ยกเลิก
     /** กล่องยืนยันจบงาน: "สิ้นสุดการส่งครั้งนี้หรือไม่?" / "เปลี่ยนกลับเสร็จสิ้น?" (ไม่นับปุ่ม "สิ้นสุด" ตัวเดียว) */
     boolean isEndDialog(AccessibilityNodeInfo root) {
@@ -319,7 +386,7 @@ public class RobotAccessibilityService extends AccessibilityService {
                 if (lastLaunch < 0) return "robot app not found";
                 sleep(500); continue;
             }
-            if (!hasText(root) && allTexts().isEmpty() && wakes < 3 && System.currentTimeMillis() - lastWake > 3000) {   // จอพัก/หน้าหุ่น
+            if (!hasText(root) && allTexts().isEmpty() && wakes < 2 && System.currentTimeMillis() - lastWake > 3000) {   // จอพัก/หน้าหุ่น
                 if (wakes == 0) wake(root); else wakeDouble(root);   // ครั้งแรกแตะครั้งเดียว ครั้งต่อไปแตะ 2 ครั้ง
                 wakes++; lastWake = System.currentTimeMillis(); continue;
             }
@@ -331,8 +398,12 @@ public class RobotAccessibilityService extends AccessibilityService {
                 // หน้าที่ไม่รู้จัก หรือเคลียร์ไม่สำเร็จ: ถ้าค้างนาน ปิด-เปิดแอพหุ่นเอง (เหมือนที่ออกแล้วเข้าใหม่ด้วยมือ) ครั้งเดียว
                 long nowU = System.currentTimeMillis();
                 if (unknownSince == 0) unknownSince = nowU;
-                if (!restarted && (stuck || nowU - unknownSince > 8000)) {
+                boolean faceNow = allTexts().isEmpty();
+                if (!restarted && (stuck || nowU - unknownSince > (faceNow ? 4000 : 8000))) {
+                    if (faceNow && "delivering".equals(lastKind) && nowU - lastKindAt < 30 * 60000L)   // หุ่นกำลังวิ่งส่งของ ห้ามปิดแอพกลางคัน
+                        return "busy: หุ่นกำลังส่งของอยู่ (หน้าจอการ์ตูน) ถ้าจะยกเลิก ให้แตะหน้าจอหุ่น 2 ครั้งแล้วกด สิ้นสุด";
                     restarted = true; unstick[0] = 0; unknownSince = 0;
+                    logLine("ปิด-เปิดแอพหุ่นใหม่ (ค้างหน้าที่ไม่รู้จัก)");
                     restartApp();
                     end += 15000;
                     continue;
@@ -359,7 +430,7 @@ public class RobotAccessibilityService extends AccessibilityService {
                 }
             } else {
                 AccessibilityNodeInfo b = findAny(root, startKeys());
-                if (b != null && b.isEnabled()) { click(b); return "sent to " + csv; }
+                if (b != null && b.isEnabled()) { click(b); setKind("delivering"); return "sent to " + csv; }
             }
             sleep(300);
         }
@@ -833,14 +904,19 @@ public class RobotAccessibilityService extends AccessibilityService {
             boolean free = idleWord || !busyWord;
             return "{\"ok\":true,\"state\":\"ready\",\"idle\":" + free + tail + ",\"msg\":\"\"}";
         }
-        if (all.isEmpty()) return "{\"ok\":true,\"state\":\"sleep\",\"idle\":false" + tail + ",\"msg\":\"\"}";   // หน้าจอหน้าหุ่น/จอพัก
+        if (all.isEmpty()) {   // หน้าจอรูปหน้าการ์ตูน: ถ้าหน้าล่าสุดที่เห็นคือกำลังส่งของ/กลับ ถือว่าหุ่นกำลังวิ่งอยู่ ไม่ใช่ว่าง
+            String st = ("diner".equals(mode) && movingMemory()) ? "busy" : "sleep";
+            return "{\"ok\":true,\"state\":\"" + st + "\",\"idle\":false" + tail + ",\"msg\":\"\"}";
+        }
         return "{\"ok\":true,\"state\":\"busy\",\"idle\":false" + tail + ",\"msg\":\"\"}";
     }
     String pressOk() {
         AccessibilityNodeInfo root = appRoot();
         if (!inApp(root)) return "app not in front";
         AccessibilityNodeInfo b = findAny(root, OK_KEYS);
-        return (b != null && click(b)) ? "ok pressed" : "no OK button";
+        boolean okd = b != null && click(b);
+        if (okd) setKind("returning");   // กด OK รับของแล้ว หุ่นจะกลับจุดพัก
+        return okd ? "ok pressed" : "no OK button";
     }
     void texts(AccessibilityNodeInfo n, ArrayList<String> out) {
         if (n == null) return;
