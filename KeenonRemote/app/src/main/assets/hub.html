@@ -696,7 +696,7 @@ function robotLabel(r) {
   if (!st) return ['ไม่ทราบสถานะ', ''];
   if (isFree(r)) return [st.state === 'sleep' ? 'ว่าง (หน้าจอพัก)' : 'ว่าง', 'free'];
   if (st.state === 'sleep') return ['กำลังวิ่งทำงาน (หน้าจอหน้าหุ่น)', ''];
-  return ['กำลังทำงาน (' + st.state + (st.seen && st.seen.length ? ': ' + st.seen.slice(0, 4).join(' | ') : '') + ')', ''];
+  return ['กำลังทำงาน', ''];
 }
 function battEl(pct) {
   var b = el('span', 'batt'); var i = el('i'); var f = el('b'); f.style.width = Math.max(0, Math.min(100, pct)) * 0.8 + '%';
