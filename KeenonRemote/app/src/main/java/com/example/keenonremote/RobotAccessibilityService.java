@@ -272,7 +272,7 @@ public class RobotAccessibilityService extends AccessibilityService {
      * คืน null = ไม่ใช่หน้าพวกนี้, "" = เพิ่งกดอะไรไปแล้ว (วนอ่านหน้าจอใหม่), "err:..." = เคลียร์ไม่ได้ (ข้อความบอกสาเหตุ)
      */
     String dinerUnstick(AccessibilityNodeInfo root, int[] n) {
-        if (n[0] >= 8) return "err:เคลียร์หน้าจอหุ่นไม่สำเร็จ " + screenSummary();
+        if (n[0] >= 5) return "stuck";   // กดเคลียร์หลายครั้งแล้วยังไม่กลับหน้าเลือกจุด
         boolean hasCancel = find(root, "ยกเลิก") != null;
         // 1) หุ่นถึงจุดหมายแล้ว รอกด OK รับของ (ไม่กดแทนให้ เพราะต้องมีคนมารับของ)
         if (findAny(root, OK_KEYS) != null && !hasCancel) return "err:หุ่นถึงจุดหมายแล้วและรอกด OK รับของ กด OK ก่อนแล้วค่อยสั่งใหม่";
@@ -284,14 +284,20 @@ public class RobotAccessibilityService extends AccessibilityService {
         // 3) หน้า สิ้นสุด / ดำเนินการต่อ
         AccessibilityNodeInfo endB = find(root, "สิ้นสุด"), cont = find(root, "ดำเนินการต่อ");
         if (endB != null && cont != null) {
-            AccessibilityNodeInfo back = find(root, "กลับ");
-            boolean backBtn = back != null && (back.isClickable() || (back.getParent() != null && back.getParent().isClickable()));
-            if (back != null && !backBtn) {                       // หน้า "กลับ 5.0m" (หุ่นกำลังกลับจุดพักหลังยกเลิก) -> กดสิ้นสุดเพื่อกลับหน้าเลือกจุด
-                if (click(endB)) { sleep(900); return ""; }
-            }
-            return "err:หุ่นกำลังส่งของอยู่ ยังไม่ถึงจุดหมาย (ถ้าจะยกเลิก ให้กด สิ้นสุด ที่หน้าจอหุ่นก่อน)";
+            if (isDelivering(root)) return "err:หุ่นกำลังส่งของอยู่ ยังไม่ถึงจุดหมาย (ถ้าจะยกเลิก ให้กด สิ้นสุด ที่หน้าจอหุ่นก่อน)";
+            if (click(endB)) { sleep(900); return ""; }       // หน้า "กลับ 5.0m" (หุ่นกำลังกลับจุดพักหลังยกเลิก) -> กดสิ้นสุดเพื่อกลับหน้าเลือกจุด
         }
         return null;
+    }
+
+    /** หน้าที่หุ่นกำลังวิ่งส่งของจริง: มีปุ่มรับอาหารล่วงหน้า / 追加菜品 / ป้ายชั้นถาด L1 หรือปุ่ม "กลับ" ที่กดได้ (หน้ากลับจุดพักไม่มีของพวกนี้) */
+    boolean isDelivering(AccessibilityNodeInfo root) {
+        if (find(root, "รับอาหารล่วงหน้า") != null || find(root, "追加菜品") != null) return true;
+        ArrayList<String> t = new ArrayList<String>();
+        texts(root, t);
+        for (String x : t) if (norm(x).matches("l\\d+|\\d+l")) return true;
+        AccessibilityNodeInfo back = find(root, "กลับ");
+        return back != null && (back.isClickable() || (back.getParent() != null && back.getParent().isClickable()));
     }
 
     /** T9: เลือกจุด 1-4 จุดตามลำดับ แล้วกด Start */
@@ -304,7 +310,8 @@ public class RobotAccessibilityService extends AccessibilityService {
         long end = System.currentTimeMillis() + ms, lastLaunch = 0, lastWake = 0;
         int next = 0, wakes = 0, tabIdx = 0;
         int[] unstick = new int[1];
-        long missSince = 0, lastTab = 0;
+        long missSince = 0, lastTab = 0, unknownSince = 0;
+        boolean restarted = false;
         while (System.currentTimeMillis() < end) {
             AccessibilityNodeInfo root = appRoot();
             if (!inApp(root)) {
@@ -318,10 +325,21 @@ public class RobotAccessibilityService extends AccessibilityService {
             }
             if (findAny(root, startKeys()) == null) {   // ไม่ใช่หน้าเลือกจุด: อาจค้างหน้ากลับ/ส่งของจากงานที่ยกเลิกไว้
                 String u = dinerUnstick(root, unstick);
-                if (u != null) {
-                    if (u.startsWith("err:")) return u.substring(4);
-                    unstick[0]++; continue;
+                if (u != null && u.startsWith("err:")) return u.substring(4);
+                boolean stuck = "stuck".equals(u);
+                if (u != null && !stuck) { unstick[0]++; continue; }   // เพิ่งกดเคลียร์หน้า วนอ่านจอใหม่
+                // หน้าที่ไม่รู้จัก หรือเคลียร์ไม่สำเร็จ: ถ้าค้างนาน ปิด-เปิดแอพหุ่นเอง (เหมือนที่ออกแล้วเข้าใหม่ด้วยมือ) ครั้งเดียว
+                long nowU = System.currentTimeMillis();
+                if (unknownSince == 0) unknownSince = nowU;
+                if (!restarted && (stuck || nowU - unknownSince > 8000)) {
+                    restarted = true; unstick[0] = 0; unknownSince = 0;
+                    restartApp();
+                    end += 15000;
+                    continue;
                 }
+                if (stuck) return "ค้างหน้าจอหุ่น " + screenSummary();
+            } else {
+                unknownSince = 0;
             }
             if (next < pts.size()) {
                 AccessibilityNodeInfo n = find(root, pts.get(next));
