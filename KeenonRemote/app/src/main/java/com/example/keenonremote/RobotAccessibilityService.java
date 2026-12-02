@@ -29,7 +29,7 @@ public class RobotAccessibilityService extends AccessibilityService {
     static final String[] OK_KEYS = { "OK", "ตกลง", "ยืนยันการรับ", "Confirm receipt" };
     static String[] startKeys() {
         return "diner".equals(mode)
-            ? new String[] { "Start", "เริ่ม", "เริ่มต้น", "การออกตัวแบบด่วน", "~ออกตัว" }
+            ? new String[] { "Start", "เริ่ม", "เริ่มต้น", "การออกตัวแบบด่วน", "~ออกตัว", "开始", "出发" }
             : new String[] { "เริ่มทำงาน", "start working" };
     }
 
@@ -83,8 +83,8 @@ public class RobotAccessibilityService extends AccessibilityService {
         } finally { LOCK.unlock(); }
     }
 
-    static final String[] RETURN_KEYS = { "Return", "กลับ" };
-    static final String[] CONFIRM_KEYS = { "Confirm", "ยืนยัน" };
+    static final String[] RETURN_KEYS = { "Return", "กลับ", "返回" };
+    static final String[] CONFIRM_KEYS = { "Confirm", "ยืนยัน", "确认", "确定", "確認" };
 
     /** T9: กดปุ่ม Return (กลับ) มุมขวาบน เพื่อให้หุ่นกลับจุดพัก (ทำเมื่ออยู่หน้าเลือกจุดเท่านั้น) */
     String goReturn() {
@@ -238,6 +238,7 @@ public class RobotAccessibilityService extends AccessibilityService {
         for (String x : t) {
             String n = norm(x);
             if (n.contains("เสร็จสิ้น") || (n.contains("สิ้นสุด") && !n.equals("สิ้นสุด"))) return true;
+            if (n.contains("是否") || (n.contains("结束") && !n.equals("结束"))) return true;   // กล่องยืนยันภาษาจีน
         }
         return false;
     }
@@ -753,6 +754,7 @@ public class RobotAccessibilityService extends AccessibilityService {
             || n.equals("direct") || n.equals("multipoint") || n.equals("cycle")
             || n.equals("back") || n.equals("set up") || n.equals("setup") || n.equals("cancel") || n.equals("sure")
             || n.equals("beverage") || n.equals("return") || n.equals("กลับ")
+            || n.equals("返回") || n.equals("取消") || n.equals("确认") || n.equals("确定") || n.equals("结束") || n.equals("继续") || n.equals("开始") || n.equals("追加菜品")
             || n.equals("idle") || n.equals("operating") || n.equals("ว่าง")
             || n.equals("การใช้งานล่าสุด") || n.equals("ตำแหน่งทุกจุด")
             || n.matches("l\\d+|\\d+l") || (!allowNum && "diner".equals(mode) && n.matches("\\d+"))
@@ -842,12 +844,16 @@ public class RobotAccessibilityService extends AccessibilityService {
     /** ข้อความภาษาอังกฤษของแอพ S100 (Industry) ที่ตรงกับข้อความภาษาไทยแต่ละคำ */
     static final java.util.HashMap<String, String[]> EN = new java.util.HashMap<String, String[]>();
     static {
+        // ข้อความภาษาจีน: T9 บางเครื่องแปลไม่ครบ ปุ่มในกล่องยืนยันยังเป็นภาษาจีน (ทำให้หาปุ่มไม่เจอ)
+        EN.put("สิ้นสุด", new String[] { "End", "结束" });
+        EN.put("ดำเนินการต่อ", new String[] { "Continue", "继续" });
+        EN.put("กลับ", new String[] { "返回" });
         EN.put("ตรงไป", new String[] { "DIRECT" });
         EN.put("หลายจุด", new String[] { "MULTIPOINT" });
         EN.put("เพิ่มกล่องใหม่", new String[] { "add a new box" });
         EN.put("กรุณาเลือกจุดเป้าหมาย", new String[] { "please select a target point" });
         EN.put("ยังไม่ได้เลือกจุดเป้าหมาย", new String[] { "target point not selected" });
-        EN.put("ยกเลิก", new String[] { "Cancel" });
+        EN.put("ยกเลิก", new String[] { "Cancel", "取消" });
         EN.put("ตกลง", new String[] { "Sure", "OK" });
         EN.put("เริ่มทำงาน", new String[] { "start working" });
     }
