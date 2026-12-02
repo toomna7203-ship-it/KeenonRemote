@@ -290,7 +290,8 @@ public class RobotAccessibilityService extends AccessibilityService {
             if (back != null && !backBtn) {                       // หน้า "กลับ 5.0m" (หุ่นกำลังกลับจุดพักหลังยกเลิก) -> กดสิ้นสุดเพื่อกลับหน้าเลือกจุด
                 if (click(endB)) { sleep(900); return ""; }
             }
-            return "err:หุ่นกำลังส่งของอยู่ ยังไม่ถึงจุดหมาย (ถ้าจะยกเลิก ให้กด สิ้นสุด ที่หน้าจอหุ่นก่อน)";
+            String bi = back == null ? "ไม่พบคำว่ากลับ" : ("กลับ clickable=" + back.isClickable() + " parentClickable=" + (back.getParent() != null && back.getParent().isClickable()));
+            return "err:หุ่นกำลังส่งของอยู่ ยังไม่ถึงจุดหมาย (ถ้าจะยกเลิก ให้กด สิ้นสุด ที่หน้าจอหุ่นก่อน) [" + bi + "] " + screenSummary();
         }
         return null;
     }
