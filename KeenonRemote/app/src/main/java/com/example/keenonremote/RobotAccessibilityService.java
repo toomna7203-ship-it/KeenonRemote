@@ -29,7 +29,7 @@ public class RobotAccessibilityService extends AccessibilityService {
     static final String[] OK_KEYS = { "OK", "ตกลง", "ยืนยันการรับ", "Confirm receipt" };
     static String[] startKeys() {
         return "diner".equals(mode)
-            ? new String[] { "Start", "เริ่ม", "เริ่มต้น", "การออกตัวแบบด่วน", "~ออกตัว", "开始", "出发" }
+            ? new String[] { "Start", "เริ่ม", "เริ่มต้น", "การออกตัวแบบด่วน", "~ออกตัว" }
             : new String[] { "เริ่มทำงาน", "start working" };
     }
 
@@ -78,13 +78,13 @@ public class RobotAccessibilityService extends AccessibilityService {
         try {
             if (appPkg == null && launchIntent(this) == null) return "robot app not found";
             String sp = specialState(allTexts());
-            if (sp.length() > 0) return "busy: " + sp + " | " + screenSummary();
+            if (sp.length() > 0) return "busy: " + sp;
             return runOnce(pointsCsv, floor, 40000);
         } finally { LOCK.unlock(); }
     }
 
-    static final String[] RETURN_KEYS = { "Return", "กลับ", "返回" };
-    static final String[] CONFIRM_KEYS = { "Confirm", "ยืนยัน", "确认", "确定", "確認" };
+    static final String[] RETURN_KEYS = { "Return", "กลับ" };
+    static final String[] CONFIRM_KEYS = { "Confirm", "ยืนยัน" };
 
     /** T9: กดปุ่ม Return (กลับ) มุมขวาบน เพื่อให้หุ่นกลับจุดพัก (ทำเมื่ออยู่หน้าเลือกจุดเท่านั้น) */
     String goReturn() {
@@ -227,18 +227,7 @@ public class RobotAccessibilityService extends AccessibilityService {
 
     /** หน้าต่างที่กำลังใช้งานอยู่ (เหมือนเวอร์ชันแรกที่ใช้งานได้) ถ้าไม่ใช่แอพหุ่น แอพจะเปิดแอพหุ่นขึ้นมาเอง */
     AccessibilityNodeInfo appRoot() {
-        AccessibilityNodeInfo act = getRootInActiveWindow();
-        if (act != null && appPkg != null && appPkg.contentEquals(act.getPackageName())) return act;
-        // หน้าต่างที่โฟกัสอยู่ไม่ใช่แอพหุ่น (เช่น แถบเตือน/กล่องของแอพอื่นทับอยู่) -> หาหน้าต่างของแอพหุ่นเอง
-        // ไม่งั้นแอพจะวนเปิดแอพหุ่นซ้ำจนค้างล็อก และเว็บขึ้น busy
-        try {
-            List<AccessibilityWindowInfo> ws = getWindows();
-            if (ws != null && appPkg != null) for (AccessibilityWindowInfo w : ws) {
-                AccessibilityNodeInfo r = w.getRoot();
-                if (r != null && appPkg.contentEquals(r.getPackageName())) return r;
-            }
-        } catch (Exception ignored) { }
-        return act;
+        return getRootInActiveWindow();
     }
 
     // ---------------------------------------------------------------- T9: เคลียร์หน้าจอที่ค้างจากงานที่ยกเลิก
@@ -249,7 +238,6 @@ public class RobotAccessibilityService extends AccessibilityService {
         for (String x : t) {
             String n = norm(x);
             if (n.contains("เสร็จสิ้น") || (n.contains("สิ้นสุด") && !n.equals("สิ้นสุด"))) return true;
-            if (n.contains("是否") || (n.contains("结束") && !n.equals("结束"))) return true;   // กล่องยืนยันภาษาจีน
         }
         return false;
     }
@@ -301,8 +289,7 @@ public class RobotAccessibilityService extends AccessibilityService {
             if (back != null && !backBtn) {                       // หน้า "กลับ 5.0m" (หุ่นกำลังกลับจุดพักหลังยกเลิก) -> กดสิ้นสุดเพื่อกลับหน้าเลือกจุด
                 if (click(endB)) { sleep(900); return ""; }
             }
-            String bi = back == null ? "ไม่พบคำว่ากลับ" : ("กลับ clickable=" + back.isClickable() + " parentClickable=" + (back.getParent() != null && back.getParent().isClickable()));
-            return "err:หุ่นกำลังส่งของอยู่ ยังไม่ถึงจุดหมาย (ถ้าจะยกเลิก ให้กด สิ้นสุด ที่หน้าจอหุ่นก่อน) [" + bi + "] " + screenSummary();
+            return "err:หุ่นกำลังส่งของอยู่ ยังไม่ถึงจุดหมาย (ถ้าจะยกเลิก ให้กด สิ้นสุด ที่หน้าจอหุ่นก่อน)";
         }
         return null;
     }
@@ -766,7 +753,6 @@ public class RobotAccessibilityService extends AccessibilityService {
             || n.equals("direct") || n.equals("multipoint") || n.equals("cycle")
             || n.equals("back") || n.equals("set up") || n.equals("setup") || n.equals("cancel") || n.equals("sure")
             || n.equals("beverage") || n.equals("return") || n.equals("กลับ")
-            || n.equals("返回") || n.equals("取消") || n.equals("确认") || n.equals("确定") || n.equals("结束") || n.equals("继续") || n.equals("开始") || n.equals("追加菜品")
             || n.equals("idle") || n.equals("operating") || n.equals("ว่าง")
             || n.equals("การใช้งานล่าสุด") || n.equals("ตำแหน่งทุกจุด")
             || n.matches("l\\d+|\\d+l") || (!allowNum && "diner".equals(mode) && n.matches("\\d+"))
@@ -779,7 +765,6 @@ public class RobotAccessibilityService extends AccessibilityService {
         boolean estop = false, dock = false, chg = false;
         for (String x : all) {
             String n = norm(x);
-            if (n.contains("failure") || n.contains("failed") || n.contains("ล้มเหลว")) continue;   // แถบเตือนค้างจากงานที่ยกเลิก (เช่น Failure to pick...) ไม่ใช่สถานะชาร์จ/ฉุกเฉิน
             if (n.contains("emergency") || n.contains("ฉุกเฉิน") || n.contains("ถูกถ่ายภาพ") || n.contains("e-stop") || n.contains("motor unlocking")) estop = true;
             if (n.contains("กำลังจับคู่") || n.contains("มาถึงเสาชาร์จ") || n.contains("pairing")) dock = true;
             if (n.contains("charging") || n.contains("กำลังชาร์จ") || n.contains("หยุดชาร์จ")) chg = true;
@@ -857,16 +842,12 @@ public class RobotAccessibilityService extends AccessibilityService {
     /** ข้อความภาษาอังกฤษของแอพ S100 (Industry) ที่ตรงกับข้อความภาษาไทยแต่ละคำ */
     static final java.util.HashMap<String, String[]> EN = new java.util.HashMap<String, String[]>();
     static {
-        // ข้อความภาษาจีน: T9 บางเครื่องแปลไม่ครบ ปุ่มในกล่องยืนยันยังเป็นภาษาจีน (ทำให้หาปุ่มไม่เจอ)
-        EN.put("สิ้นสุด", new String[] { "End", "结束" });
-        EN.put("ดำเนินการต่อ", new String[] { "Continue", "继续" });
-        EN.put("กลับ", new String[] { "返回" });
         EN.put("ตรงไป", new String[] { "DIRECT" });
         EN.put("หลายจุด", new String[] { "MULTIPOINT" });
         EN.put("เพิ่มกล่องใหม่", new String[] { "add a new box" });
         EN.put("กรุณาเลือกจุดเป้าหมาย", new String[] { "please select a target point" });
         EN.put("ยังไม่ได้เลือกจุดเป้าหมาย", new String[] { "target point not selected" });
-        EN.put("ยกเลิก", new String[] { "Cancel", "取消" });
+        EN.put("ยกเลิก", new String[] { "Cancel" });
         EN.put("ตกลง", new String[] { "Sure", "OK" });
         EN.put("เริ่มทำงาน", new String[] { "start working" });
     }
