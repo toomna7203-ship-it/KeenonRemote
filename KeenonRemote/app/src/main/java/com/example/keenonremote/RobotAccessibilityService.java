@@ -33,7 +33,7 @@ public class RobotAccessibilityService extends AccessibilityService {
             : new String[] { "เริ่มทำงาน", "start working" };
     }
 
-    /** หาแอพจากชื่อไอคอน: DINERBOT (T9) ก่อน ถ้าไม่มีค่อยหา Industry */
+    /** หาแอพจากชื่อไอคอน: DINERBOT / 送餐机器人 (T9) ก่อน ถ้าไม่มีค่อยหา Industry */
     static Intent launchIntent(Context c) {
         PackageManager pm = c.getPackageManager();
         Intent q = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
@@ -41,8 +41,13 @@ public class RobotAccessibilityService extends AccessibilityService {
         ResolveInfo diner = null, industry = null;
         for (ResolveInfo r : l) {
             String label = String.valueOf(r.loadLabel(pm)).toLowerCase();
-            if (label.contains("dinerbot") && diner == null) diner = r;
-            else if (label.contains("industry") && industry == null) industry = r;
+            String pkg = String.valueOf(r.activityInfo.packageName).toLowerCase();
+            if (pkg.equals(c.getPackageName())) continue;   // ไม่เอาแอพนี้เอง
+            // T9 บางเครื่องตั้งชื่อแอพเป็นภาษาจีน "送餐机器人" (หุ่นส่งอาหาร) แทน DINERBOT
+            boolean isDiner = label.contains("dinerbot") || label.contains("送餐") || pkg.contains("dinerbot");
+            boolean isIndustry = label.contains("industry") || pkg.contains("industry");
+            if (isDiner && diner == null) diner = r;
+            else if (isIndustry && industry == null) industry = r;
         }
         ResolveInfo pick = diner != null ? diner : industry;
         if (pick == null) return null;
