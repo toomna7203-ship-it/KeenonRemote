@@ -101,6 +101,8 @@ public class RobotAccessibilityService extends AccessibilityService {
                 if (!hasText(root) && allTexts().isEmpty() && wakes < 3 && System.currentTimeMillis() - lastWake > 3000) {
                     wake(root); wakes++; lastWake = System.currentTimeMillis(); continue;
                 }
+                if (findAny(root, startKeys()) == null && find(root, "สิ้นสุด") != null && find(root, "ดำเนินการต่อ") != null)
+                    return "busy: หุ่นกำลังกลับ/ส่งของอยู่แล้ว (หน้า สิ้นสุด / ดำเนินการต่อ)";
                 if (findAny(root, startKeys()) != null) {           // อยู่หน้าเลือกจุด ไม่ใช่หน้าต่าง OK
                     AccessibilityNodeInfo b = findAny(root, RETURN_KEYS);
                     if (b != null && click(b)) {
@@ -223,6 +225,70 @@ public class RobotAccessibilityService extends AccessibilityService {
         return getRootInActiveWindow();
     }
 
+    // ---------------------------------------------------------------- T9: เคลียร์หน้าจอที่ค้างจากงานที่ยกเลิก
+    /** กล่องยืนยันจบงาน: "สิ้นสุดการส่งครั้งนี้หรือไม่?" / "เปลี่ยนกลับเสร็จสิ้น?" (ไม่นับปุ่ม "สิ้นสุด" ตัวเดียว) */
+    boolean isEndDialog(AccessibilityNodeInfo root) {
+        ArrayList<String> t = new ArrayList<String>();
+        texts(root, t);
+        for (String x : t) {
+            String n = norm(x);
+            if (n.contains("เสร็จสิ้น") || (n.contains("สิ้นสุด") && !n.equals("สิ้นสุด"))) return true;
+        }
+        return false;
+    }
+
+    /** สรุปข้อความบนจอหุ่น ไว้ใส่ในข้อความแจ้งเตือนตอนสั่งงานไม่สำเร็จ จะได้รู้ว่าหุ่นค้างหน้าไหน */
+    String screenSummary() {
+        ArrayList<String> a = allTexts();
+        if (a.isEmpty()) return "หน้าจอหุ่นเป็นรูปหน้าการ์ตูน (ไม่มีข้อความ) ให้แตะหน้าจอหุ่น 2 ครั้งเพื่อเรียกเมนู";
+        StringBuilder sb = new StringBuilder();
+        for (String x : a) {
+            if (sb.length() > 0) sb.append(" | ");
+            sb.append(x);
+            if (sb.length() > 160) break;
+        }
+        return "หน้าจอหุ่นตอนนี้: " + sb;
+    }
+
+    /** แตะ 2 ครั้งติดกัน (จอรูปหน้าการ์ตูนต้องแตะ 2 ครั้งเมนูถึงจะขึ้น) */
+    void wakeDouble(AccessibilityNodeInfo root) {
+        AccessibilityNodeInfo c = firstClickable(root);
+        if (c == null) c = root;
+        if (c != null) {
+            c.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+            sleep(150);
+            c.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+        }
+        sleep(1500);
+    }
+
+    /**
+     * T9: ถ้าหุ่นค้างหน้ากลับ / หน้าส่งของ / กล่องยืนยันจากงานที่ถูกยกเลิก ให้เคลียร์กลับไปหน้าเลือกจุดเอง
+     * คืน null = ไม่ใช่หน้าพวกนี้, "" = เพิ่งกดอะไรไปแล้ว (วนอ่านหน้าจอใหม่), "err:..." = เคลียร์ไม่ได้ (ข้อความบอกสาเหตุ)
+     */
+    String dinerUnstick(AccessibilityNodeInfo root, int[] n) {
+        if (n[0] >= 8) return "err:เคลียร์หน้าจอหุ่นไม่สำเร็จ " + screenSummary();
+        boolean hasCancel = find(root, "ยกเลิก") != null;
+        // 1) หุ่นถึงจุดหมายแล้ว รอกด OK รับของ (ไม่กดแทนให้ เพราะต้องมีคนมารับของ)
+        if (findAny(root, OK_KEYS) != null && !hasCancel) return "err:หุ่นถึงจุดหมายแล้วและรอกด OK รับของ กด OK ก่อนแล้วค่อยสั่งใหม่";
+        // 2) กล่องยืนยันจบงาน -> กดยืนยัน
+        AccessibilityNodeInfo cf = findAny(root, CONFIRM_KEYS);
+        if (cf != null && hasCancel && isEndDialog(root)) {
+            if (click(cf)) { sleep(1000); return ""; }
+        }
+        // 3) หน้า สิ้นสุด / ดำเนินการต่อ
+        AccessibilityNodeInfo endB = find(root, "สิ้นสุด"), cont = find(root, "ดำเนินการต่อ");
+        if (endB != null && cont != null) {
+            AccessibilityNodeInfo back = find(root, "กลับ");
+            boolean backBtn = back != null && (back.isClickable() || (back.getParent() != null && back.getParent().isClickable()));
+            if (back != null && !backBtn) {                       // หน้า "กลับ 5.0m" (หุ่นกำลังกลับจุดพักหลังยกเลิก) -> กดสิ้นสุดเพื่อกลับหน้าเลือกจุด
+                if (click(endB)) { sleep(900); return ""; }
+            }
+            return "err:หุ่นกำลังส่งของอยู่ ยังไม่ถึงจุดหมาย (ถ้าจะยกเลิก ให้กด สิ้นสุด ที่หน้าจอหุ่นก่อน)";
+        }
+        return null;
+    }
+
     /** T9: เลือกจุด 1-4 จุดตามลำดับ แล้วกด Start */
     String goDiner(String csv, long ms) {
         ArrayList<String> pts = new ArrayList<String>();
@@ -232,6 +298,7 @@ public class RobotAccessibilityService extends AccessibilityService {
         }
         long end = System.currentTimeMillis() + ms, lastLaunch = 0, lastWake = 0;
         int next = 0, wakes = 0, tabIdx = 0;
+        int[] unstick = new int[1];
         long missSince = 0, lastTab = 0;
         while (System.currentTimeMillis() < end) {
             AccessibilityNodeInfo root = appRoot();
@@ -241,7 +308,15 @@ public class RobotAccessibilityService extends AccessibilityService {
                 sleep(500); continue;
             }
             if (!hasText(root) && allTexts().isEmpty() && wakes < 3 && System.currentTimeMillis() - lastWake > 3000) {   // จอพัก/หน้าหุ่น
-                wake(root); wakes++; lastWake = System.currentTimeMillis(); continue;
+                if (wakes == 0) wake(root); else wakeDouble(root);   // ครั้งแรกแตะครั้งเดียว ครั้งต่อไปแตะ 2 ครั้ง
+                wakes++; lastWake = System.currentTimeMillis(); continue;
+            }
+            if (findAny(root, startKeys()) == null) {   // ไม่ใช่หน้าเลือกจุด: อาจค้างหน้ากลับ/ส่งของจากงานที่ยกเลิกไว้
+                String u = dinerUnstick(root, unstick);
+                if (u != null) {
+                    if (u.startsWith("err:")) return u.substring(4);
+                    unstick[0]++; continue;
+                }
             }
             if (next < pts.size()) {
                 AccessibilityNodeInfo n = find(root, pts.get(next));
@@ -265,7 +340,7 @@ public class RobotAccessibilityService extends AccessibilityService {
             }
             sleep(300);
         }
-        return "timeout (เปิด /dump ดูว่าหน้าจออยู่หน้าเลือกจุดไหม)";
+        return "timeout: " + screenSummary();
     }
 
     /** Industry: ตรงไป -> จุด -> เริ่มทำงาน */
